@@ -88,7 +88,7 @@ if (!BASE_URL) {
   // Enforced here, not left to prompt text, so a small model can't skip it.
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const NOT_LINKED_MSG =
-    'The sender has no linked CryptoMondays account. Tell them exactly: "You haven\'t connected your CryptoMondays account yet. Please send /link to connect your profile."' +
+    'The sender has no linked CryptoMondays account. Tell them exactly: "You haven\'t connected your CryptoMondays account yet. Please send /link to me in a private message to connect your profile."' +
     (APP_URL ? ` Then add: "New here? Sign up or log in at ${APP_URL}".` : '');
 
   async function apiFetch(path: string, params?: Record<string, string | number | undefined>, authId?: string): Promise<unknown> {

@@ -78,6 +78,7 @@ Forward a user message to NanoClaw. Call this from your API server after validat
 | `display_name` | No | Human-readable name shown in logs and potentially to the agent. Defaults to `user_id`. |
 | `roles` | No | Array of role strings forwarded to the agent as context. NanoClaw access is controlled separately via `unknown_sender_policy`, not this field. |
 | `user_context` | No | Arbitrary JSON object passed to the agent verbatim. Include anything the agent needs: auth_id, subscription tier, preferences, etc. |
+| `linked` | No | Boolean: whether the sender's Telegram account is linked to a profile. Consulted only for `app_id`s listed in `WEBAPP_REQUIRE_LINKED_APP_IDS` (see [Linked-sender gate](#linked-sender-gate)). An explicit `true`/`false` wins; if absent the host guesses from the shape of `user_id` (UUID = linked). Not forwarded to the agent. |
 | `llm_mode` | No | Optional string forwarded inside `user_context`. Useful for switching agent behavior per request. |
 
 **Response:** `202 { "status": "accepted" }` — the agent reply arrives later via callback.
@@ -171,6 +172,41 @@ If you have an internal auth ID (e.g. a Supabase UUID) that differs from `user_i
 | `strict` | Message dropped silently | When you want to pre-register users manually via `ncl members add` |
 
 For most webapps `public` is correct. Your API server has already validated the user's auth; NanoClaw doesn't need to re-gate them.
+
+### Linked-sender gate
+
+Optional, per `app_id`. Set `WEBAPP_REQUIRE_LINKED_APP_IDS=telegram_onboarding_bot,...` (bare, comma-separated). For those app_ids a message that is not linked gets a one-line link notice (at most once per sender per 10 minutes, in-memory) and is not processed; it never reaches the access gate or the agent. Button presses (`question_id` + `selected_option`) are never gated. This is a second layer behind the API's own check; the API owns the full link instructions wording.
+
+### `status`
+
+`user_context.status` (e.g. `anonymous`, `pending`, `active`) is not read by the host. It is surfaced to the agent as a `status` attribute on the message, and agents whose instructions branch on it (the community agent) need it. Optional for new bots unless their agent uses it.
+
+## Approval cards (unknown senders)
+
+With `unknown_sender_policy = request_approval`, a non-member's message is held and an approval card is sent to an approver (scoped admins, then global admins, then owners; keyed by `user_roles`, i.e. `webapp:<id>`). The card is delivered as a callback:
+
+```json
+{
+  "app_id": "webapp:telegram_onboarding_bot",
+  "thread_id": "telegram_5945384141",
+  "type": "question",
+  "question_id": "nsa-1795104681008-vio6dw",
+  "title": "👤 New sender",
+  "question": "Lou wants to talk to your agent in Chapter Onboarding. Only an existing admin of this agent can approve. Allow?",
+  "options": [
+    { "label": "Allow", "selectedLabel": "✅ Allowed", "value": "approve" },
+    { "label": "Deny", "selectedLabel": "❌ Denied", "value": "reject" }
+  ],
+  "content": "readable text fallback if buttons can't be rendered",
+  "format": "markdown",
+  "source": "agent",
+  "timestamp": "..."
+}
+```
+
+Render `options` as buttons (the same shape is used by the agent's `ask_user_question`). The name in `question` is the `display_name` you sent on the sender's message, unverified. The card's `thread_id` is the approver's most recent session thread, else `telegram_<id>` for a numeric handle; a UUID-keyed approver with no prior thread gets no card.
+
+The press goes back as `POST /message` with `app_id` (bare), `thread_id`, `user_id`, `question_id` and `selected_option` (the option `value`). The press counts only if `webapp:<user_id>` is the targeted approver or an admin of the agent group, so `user_id` must be the same kind of id the admin roles are keyed under. Other presses are logged and ignored; the response is always `202`. On approve, the sender (the id they wrote under, `webapp:<their user_id>`) is added to `agent_group_members` and the held message is replayed. The requester is told "request sent" or "couldn't reach an admin"; repeat messages while pending are dropped silently. Membership and roles are per agent group, not per `app_id`.
 
 ## Session isolation
 
