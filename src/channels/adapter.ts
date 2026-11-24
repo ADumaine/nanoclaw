@@ -183,7 +183,7 @@ export interface ChannelAdapter {
    * one). Returns null when none can be determined. Omit on channels where
    * threadId is not required for a DM.
    */
-  resolveDmThread?(userHandle: string): string | null;
+  resolveDmThread?(userHandle: string): string | null | Promise<string | null>;
 }
 
 /** Factory function that creates a channel adapter (returns null if credentials missing). */

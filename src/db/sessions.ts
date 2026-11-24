@@ -106,6 +106,21 @@ export function findRecentThreadForHandle(channelType: string, handle: string): 
   return row?.thread_id;
 }
 
+/** Thread ids of a channel's sessions, most recently active first (capped). */
+export function listRecentThreadIds(channelType: string, limit = 300): string[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT s.thread_id AS thread_id
+         FROM sessions s
+         JOIN messaging_groups mg ON mg.id = s.messaging_group_id
+        WHERE mg.channel_type = ? AND s.thread_id IS NOT NULL
+     ORDER BY s.last_active DESC
+        LIMIT ?`,
+    )
+    .all(channelType, limit) as { thread_id: string }[];
+  return rows.map((r) => r.thread_id);
+}
+
 export function getActiveSessions(): Session[] {
   return getDb().prepare("SELECT * FROM sessions WHERE status = 'active'").all() as Session[];
 }

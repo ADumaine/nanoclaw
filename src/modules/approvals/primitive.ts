@@ -181,10 +181,10 @@ export async function pickApprovalDelivery(
  * that address DMs by thread (the webapp bridge refuses to deliver without
  * one). null when the channel doesn't need or can't resolve one.
  */
-export function resolveApprovalThread(channelType: string, userId: string): string | null {
+export async function resolveApprovalThread(channelType: string, userId: string): Promise<string | null> {
   const idx = userId.indexOf(':');
   const handle = idx < 0 ? userId : userId.slice(idx + 1);
-  return getChannelAdapter(channelType)?.resolveDmThread?.(handle) ?? null;
+  return (await getChannelAdapter(channelType)?.resolveDmThread?.(handle)) ?? null;
 }
 
 function channelTypeOf(userId: string): string {
@@ -271,7 +271,7 @@ export async function requestApproval(opts: RequestApprovalOptions): Promise<voi
       await adapter.deliver(
         target.messagingGroup.channel_type,
         target.messagingGroup.platform_id,
-        resolveApprovalThread(target.messagingGroup.channel_type, target.userId),
+        await resolveApprovalThread(target.messagingGroup.channel_type, target.userId),
         'chat-sdk',
         JSON.stringify({
           type: 'ask_question',

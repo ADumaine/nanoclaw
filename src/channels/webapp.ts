@@ -50,6 +50,7 @@ import {
   findRecentThreadForHandle,
   findSession,
   deleteSession,
+  listRecentThreadIds,
 } from '../db/sessions.js';
 import { readEnvFile, readEnvPrefix } from '../env.js';
 import { sendAlert } from '../host-alert.js';
@@ -57,6 +58,7 @@ import { log } from '../log.js';
 import { killContainer } from '../container-runner.js';
 import { sessionDir } from '../session-manager.js';
 import { registerChannelAdapter } from './channel-registry.js';
+import { createTelegramLinkResolver, type TelegramLink } from './webapp-telegram-links.js';
 import type { ChannelAdapter, ChannelSetup, OutboundMessage } from './adapter.js';
 
 const CHANNEL_TYPE = 'webapp';
@@ -91,16 +93,29 @@ registerChannelAdapter(CHANNEL_TYPE, {
     const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const LINK_NOTICE_INTERVAL_MS = 10 * 60 * 1000;
     const lastLinkNotice = new Map<string, number>();
+    // One line on purpose: the API owns the full link instructions wording.
     const LINK_NOTICE_TEXT =
-      'To use this bot, your Telegram account must be linked to your MonDAI account:\n' +
-      '1. Log in to the MonDAI app (https://mondai.cryptomondays.io/). If you have no account yet, register first.\n' +
-      '2. Open your Profile settings, then External Connections, and click Link Telegram to get a 6-digit code.\n' +
-      '3. In a private direct message with this bot, send /link followed by the code (for example /link 123456).\n' +
-      'Then message me again.';
+      'Please link your Agent MonDAI account first (top right, click your name > My Profile > External Connections > Link Telegram), then send /link <code> to me in a private message.';
     const callbackUrl = env.WEBAPP_CALLBACK_URL;
     // Per-app_id overrides: WEBAPP_CALLBACK_URL_<app_id>=http://...
     // Allows dev and beta API servers to share one NanoClaw instance.
     const callbackUrlOverrides = readEnvPrefix('WEBAPP_CALLBACK_URL_');
+    // A UUID-keyed approver has no session thread of its own (threads are keyed
+    // by Telegram id), so map the UUID to its linked Telegram id via the API.
+    const telegramIdForUuid = createTelegramLinkResolver({
+      listThreadIds: () => listRecentThreadIds(CHANNEL_TYPE),
+      fetchLinks: async (telegramIds): Promise<TelegramLink[]> => {
+        const res = await fetch(new URL(callbackUrl).origin + '/agent/onboarding/telegram-links', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Shared-Secret': sharedSecret },
+          body: JSON.stringify({ telegram_ids: telegramIds }),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!res.ok) throw new Error(`telegram-links HTTP ${res.status}`);
+        const out = (await res.json()) as { links?: TelegramLink[] };
+        return Array.isArray(out.links) ? out.links : [];
+      },
+    });
     const port = parseInt(env.WEBAPP_PORT ?? String(DEFAULT_PORT), 10);
     const bindHost = env.WEBAPP_BIND_HOST ?? DEFAULT_BIND_HOST;
 
@@ -506,15 +521,25 @@ registerChannelAdapter(CHANNEL_TYPE, {
       // to guess a fallback thread — and guessed wrong).
       // Thread for a cold DM to this handle: the most recent session thread
       // containing the handle, else the observed `telegram_<numericId>`
-      // convention for a bare numeric (Telegram) handle.
-      resolveDmThread(handle: string): string | null {
+      // convention for a bare numeric (Telegram) handle, else (for a
+      // profile-UUID handle) the thread of the Telegram id the API links it to.
+      async resolveDmThread(handle: string): Promise<string | null> {
         const found = findRecentThreadForHandle(CHANNEL_TYPE, handle);
         if (found) return found;
-        return /^\d+$/.test(handle) ? `telegram_${handle}` : null;
+        if (/^\d+$/.test(handle)) return `telegram_${handle}`;
+        if (UUID_RE.test(handle)) {
+          const telegramId = await telegramIdForUuid(handle);
+          if (telegramId) return findRecentThreadForHandle(CHANNEL_TYPE, telegramId) ?? `telegram_${telegramId}`;
+        }
+        return null;
       },
 
       async openDM(handle: string): Promise<string> {
-        const platformId = findRecentPlatformIdForHandle(CHANNEL_TYPE, handle);
+        let platformId = findRecentPlatformIdForHandle(CHANNEL_TYPE, handle);
+        if (!platformId && UUID_RE.test(handle)) {
+          const telegramId = await telegramIdForUuid(handle);
+          if (telegramId) platformId = findRecentPlatformIdForHandle(CHANNEL_TYPE, telegramId);
+        }
         if (!platformId) {
           throw new Error(`webapp openDM: no prior session found for handle "${handle}"`);
         }

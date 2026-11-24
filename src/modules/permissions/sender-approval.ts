@@ -178,7 +178,7 @@ export async function requestSenderApproval(input: RequestSenderApprovalInput): 
     await adapter.deliver(
       target.messagingGroup.channel_type,
       target.messagingGroup.platform_id,
-      resolveApprovalThread(target.messagingGroup.channel_type, target.userId),
+      await resolveApprovalThread(target.messagingGroup.channel_type, target.userId),
       'chat-sdk',
       JSON.stringify({
         type: 'ask_question',
